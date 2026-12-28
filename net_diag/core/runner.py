@@ -50,6 +50,7 @@ class DiagnosticRunner:
         for value in (self.options.timeout_seconds, self.options.deadline_seconds):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("Таймаут и дедлайн должны быть конечными числами больше нуля.")
+        NetworkChecker._validate_options(self.options)
         domain = NetworkChecker._normalise_domain(domain)
         report = CheckReport(domain)
         context = multiprocessing.get_context("spawn")

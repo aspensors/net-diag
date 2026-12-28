@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "net-diag"
+version = "0.2.0"
+description = "Evidence-based DNS, TCP, TLS/SNI and HTTPS network diagnostics"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["network-diagnostics", "dns", "doh", "tls", "sni", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Networking :: Monitoring",
+]
+dependencies = [
+    "httpx>=0.27,<1.0",
+    "rich>=13.7,<14.0",
+]
+
+[project.optional-dependencies]
+gui = ["customtkinter>=5.2,<6.0"]
+
+[project.urls]
+Homepage = "https://github.com/aspensors/net-diag"
+Repository = "https://github.com/aspensors/net-diag"
+Issues = "https://github.com/aspensors/net-diag/issues"
+
+[project.scripts]
+net-diag = "net_diag.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["net_diag*"]
