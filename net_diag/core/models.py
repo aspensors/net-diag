@@ -21,6 +21,7 @@ class VerdictKind(str, Enum):
     TCP_DROP = "IP Blacklist / TCP Drop"
     DPI_SNI = "DPI SNI Block"
     HTTP_HIJACK = "HTTP Hijack / Redirect Block"
+    HTTP_451 = "HTTP 451: Unavailable For Legal Reasons"
     INCONCLUSIVE = "Inconclusive"
 
 
@@ -29,8 +30,10 @@ class ProbeOptions:
     timeout_seconds: float = 7.0
     test_port_80: bool = False
     max_ips: int = 4
-    user_agent: str = "net-diag/1.0 (+diagnostic)"
+    user_agent: str = "net-diag/0.2.0 (+diagnostic)"
     deadline_seconds: float = 30.0
+    enable_doh: bool = True
+    doh_url: str | None = None
 
 
 @dataclass(slots=True)
@@ -65,6 +68,18 @@ class TlsAttempt:
 
 
 @dataclass(slots=True)
+class TlsCertificateInfo:
+    address: str
+    sni: str
+    verified: bool
+    issuer: str | None = None
+    san: list[str] = field(default_factory=list)
+    san_truncated: bool = False
+    not_after: str | None = None
+    verify_error: str | None = None
+
+
+@dataclass(slots=True)
 class Verdict:
     kind: VerdictKind
     confidence: str
@@ -82,10 +97,14 @@ class CheckReport:
     tcp: list[TcpAttempt] = field(default_factory=list)
     tls_with_sni: list[TlsAttempt] = field(default_factory=list)
     tls_without_sni: list[TlsAttempt] = field(default_factory=list)
+    tls_cert: TlsCertificateInfo | None = None
     http_status: int | None = None
     http_url: str | None = None
     http_headers: dict[str, str] = field(default_factory=dict)
+    http_redirect_location: str | None = None
+    http_cross_domain_redirect: bool = False
     http_suspected_hijack: bool = False
+    http_via_ip: str | None = None
     http_error: str | None = None
     verdict: Verdict | None = None
     timed_out: bool = False

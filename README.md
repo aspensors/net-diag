@@ -3,168 +3,155 @@
 [![tests](https://github.com/aspensors/net-diag/actions/workflows/tests.yml/badge.svg)](https://github.com/aspensors/net-diag/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`net-diag` — диагностическая утилита Python 3.10+ для наблюдения за проблемами доступа к домену на уровнях DNS, TCP, TLS/SNI и HTTPS. Она не изменяет настройки сети и не пытается обходить ограничения: результат — воспроизводимый отчёт для пользователя, владельца сервиса или сетевого администратора.
+Evidence-based DNS, TCP, TLS/SNI and HTTPS network diagnostics for Python 3.10+.
 
-## Возможности
+**Status: 0.2.0 prototype.** Automated checks use offline fixtures and stalled local subprocesses; real network conditions and desktop GUI behavior require separate manual verification. [Русское руководство](docs/GUIDE_RU.md).
+
+`net-diag` observes where domain access breaks without modifying network settings or attempting to bypass restrictions. It outputs structured terminal summaries, JSON reports and explicit coverage limits for users, service owners or network administrators.
+
+## Pipeline
 
 ```text
-домен
+domain
   ├─ System DNS (socket.getaddrinfo) ─┐
-  ├─ Cloudflare DoH + Google DoH ─────┼─ сравнение IP-адресов
-  ├─ TCP connect :443 (опция :80) ───┼─ RTT / reset / timeout / unreachable
-  ├─ TLS ClientHello с SNI и без SNI ┼─ транспортное сравнение
-  └─ HTTPS HEAD/GET ─────────────────┴─ HTTP-код / Location / Server
-                                             ↓
-                                          verdict + рекомендации
+  ├─ Cloudflare DoH + Google DoH ─────┼─ compare IP sets (or --doh / --no-doh)
+  ├─ TCP connect :443 (optional :80) ─┼─ RTT / reset / timeout / unreachable
+  ├─ TLS ClientHello (SNI vs no-SNI) ─┼─ transport-level comparison (CERT_NONE)
+  ├─ TLS cert check (first :443 IP) ──┼─ verified issuer / SAN / expiry / error
+  └─ HTTPS HEAD/GET ──────────────────┴─ status / Location / Server / DoH fallback
+                                            ↓
+                                    verdict + recommendations
 ```
 
-- Изолированное ядро `core/`: только стандартная библиотека и `httpx`, без GUI/Rich.
-- CLI с live-этапами, цветными статусами и JSON-экспортом.
-- Тёмный CustomTkinter GUI: список доменов, журнал по мере проверки, вердикт, экспорт JSON.
-- Таймауты TCP/TLS/HTTP-операций и общий дедлайн на домен, включая зависание системного DNS. При превышении лимита сохраняется явно помеченный неполный отчёт.
+- Isolated core in `net_diag/core/` (standard library + `httpx`, no GUI/Rich dependencies).
+- Rich CLI with live stage output, literal rendering of external strings and JSON export.
+- Optional dark CustomTkinter GUI (`[gui]` extra): batch input, `Enter` to start, `Stop` button, truthful batch summary and JSON export.
+- Per-source DNS candidate quotas (`max_ips` split between system DNS and DoH, preferring IPv4 inside each quota).
+- Verified DoH IP HTTPS fallback (`socket` + `ssl.create_default_context()`, full cert verification) when system DNS returns no addresses.
+- Process-enforced per-domain deadline (`spawn`) so hanging OS DNS calls and HTTP reads can be terminated cleanly while preserving completed-stage snapshots.
 
-## Установка
+## Installation
 
-### Arch Linux: консольный режим
+### CLI with pipx or pip
 
 ```bash
-sudo pacman -Syu --needed python python-pip
+pipx install git+https://github.com/aspensors/net-diag.git
+net-diag --help
+```
+
+Or in a virtual environment from a local clone:
+
+```bash
 git clone https://github.com/aspensors/net-diag.git
 cd net-diag
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-cli.txt
-python main.py --help
+python -m pip install .
+net-diag --help
 ```
 
-Если Git ещё не установлен, добавьте пакет `git` к команде pacman. Для CLI не нужны Tk, CustomTkinter или графическая сессия. Все Python-зависимости устанавливаются в `.venv`.
+For development without installing the package, run `python -m pip install -r requirements-cli.txt` and `python main.py --help` (or `python -m net_diag --help`).
 
-### Графический режим на Arch
+### Optional GUI
 
-В той же папке с активным виртуальным окружением:
+Install the OS Tk package first if needed (for example, `sudo pacman -S --needed tk` on Arch Linux), then install the `[gui]` extra:
 
 ```bash
-sudo pacman -Syu --needed tk
-python -m pip install -r requirements.txt
-python main.py --gui
+python -m pip install ".[gui]"
+net-diag --gui
 ```
 
-В Arch пакет называется [tk](https://archlinux.org/packages/extra/x86_64/tk/). Для запуска GUI нужен рабочий графический сеанс; на сервере используйте CLI.
+On Windows PowerShell:
 
-### Windows PowerShell
-
-После установки Python 3.10+ откройте PowerShell в папке скачанного проекта:
-
-```bash
+```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe main.py --gui
+.venv\Scripts\python.exe -m pip install ".[gui]"
+.venv\Scripts\net-diag.exe --gui
 ```
 
-Активация окружения не обязательна: можно запускать его Python напрямую. В других дистрибутивах Linux название пакета Tk зависит от ОС.
+Running `net-diag` with no arguments opens the GUI. Servers and headless environments only need the default CLI installation.
 
-## Запуск
+## Usage
 
 ```bash
-# GUI — режим по умолчанию
-python main.py
+# Single domain
+net-diag example.com
 
-# один домен
-python main.py example.com
+# Multiple domains with custom timeout, deadline, IP limit and JSON output
+net-diag example.com example.org --timeout 10 --deadline 30 --max-ips 6 --json report.json
 
-# несколько доменов, таймаут операции 10 секунд, общий лимит 30 секунд на домен
-python main.py example.com example.org --timeout 10 --deadline 30 --json report.json
+# Domains from file (one per line, # comments; UTF-8 / UTF-8-BOM)
+net-diag --file domains.txt --port-80
 
-# файл, одна запись на строку; строки с # — комментарии
-python main.py --file domains.txt --port-80
+# Custom HTTPS DoH endpoint (application/dns-json) or disable DoH completely
+net-diag example.com --doh https://dns.google/resolve
+net-diag example.com --no-doh
 
-# принудительный GUI, даже если переданы другие параметры
-python main.py --gui
+# Force GUI (also works via python main.py --gui)
+net-diag --gui
 ```
 
-Ввод — доменное имя (включая IDN) или URL, из которого берётся имя хоста. Пустые DNS-метки, недопустимые символы и слишком длинные имена отклоняются до сетевых проб; ограничение длины применяется после IDNA-преобразования. Адреса IPv6 проверяются как результаты DNS; ввод IPv6-литералов вместо имени хоста не поддерживается. Текст извне выводится без интерпретации разметки Rich и управляющих символов терминала.
+Input accepts domain names (including IDN) or URLs (hostname extracted). Malformed hostnames, control characters and overlong IDNA-expanded names are rejected before any network calls. Custom `--doh` endpoints must use `https://` without credentials, fragments, `localhost`, or private/loopback/link-local IP literals.
 
-Сокращённый вымышленный пример консоли (адреса и тайминги не являются результатом живой проверки):
+### CLI options
 
-```text
-──────────────── example.com ────────────────
-OK      DNS (system): 93.184.216.34 (12 ms)
-OK      DNS (DoH): 93.184.216.34 (241 ms)
-OK      TCP: Успешных handshake: 1/1. (34 ms)
-OK      TLS/SNI: TLS с SNI: 1/1 успешно; контроль без SNI: 1/1. (122 ms)
-OK      HTTP: HTTPS HTTP 200. (143 ms)
-OK      Verdict: OK: Clean: Есть успешная TLS/SNI-проба или HTTPS-ответ ...
-```
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--file PATH` | — | File with one domain per line (`#` comments; UTF-8 / UTF-8-BOM) |
+| `--timeout SEC` | `7.0` | Timeout per individual network probe |
+| `--deadline SEC` | `30.0` | Total wall-clock limit per domain (including OS DNS) |
+| `--max-ips N` | `4` | Max candidate IPs per domain (split between system DNS and DoH, IPv4 first) |
+| `--doh URL` | Cloudflare + Google | Use a single custom HTTPS DoH endpoint (`application/dns-json`) |
+| `--no-doh` | off | Skip DoH queries and DNS comparison (mutually exclusive with `--doh`) |
+| `--port-80` | off | Additionally probe TCP/80 |
+| `--json PATH` | — | Write full (and timed-out partial) reports as JSON |
+| `--gui` | off | Launch the CustomTkinter GUI |
 
-GUI содержит поле ввода и кнопки `Загрузить файл` / `Запустить` вверху, потоковый журнал этапов в центре, итоговый вердикт и `Экспорт JSON` снизу. Проверка выполняется в фоновом потоке; UI не блокируется.
+## Real CLI output
 
-## Общий лимит времени
+Captured with Rich from a live `net-diag example.com` run (dark GUI screenshot can be added manually from a desktop session):
 
-```bash
-python main.py example.com --timeout 3 --deadline 5 --json report.json
-```
+![net-diag CLI output on example.com](docs/cli-example.svg)
 
-`--timeout` ограничивает отдельные сетевые операции. `--deadline` ограничивает всю диагностику **одного домена**, включая системный DNS, DNS внутри HTTPX, DoH, TCP, TLS и HTTP. Значение по умолчанию — 30 секунд; GUI использует тот же лимит. Для нескольких доменов лимит применяется к каждому последовательно. Параметры CLI не настраивают GUI.
+## Verdict matrix
 
-Каждый домен проверяется в отдельном процессе через `spawn`. Родитель получает снимки отчёта по завершении этапов и по истечении дедлайна завершает сетевой процесс. Зависший вызов DNS не остаётся фоновым потоком приложения. Ожидаемая длительность — дедлайн плюс небольшие накладные расходы ОС и до 1,5 секунды ограниченного ожидания очистки процесса/канала; это не гарантия реального времени при остановке или перегрузке ОС.
+| Verdict | Observed condition | Notes |
+| --- | --- | --- |
+| `DNS Poisoning Detected` | Disjoint system DNS and DoH answers, failed TLS on **all** system IPs, and working TLS on a DoH IP | Route discrepancy heuristic, not proof of spoofing; untested system IPs keep this conservative |
+| `HTTP Hijack / Redirect Block` | Redirect `Location` or `Server` contains blockpage/captive/interception markers | Review headers and certificate from another network |
+| `HTTP 451: Unavailable For Legal Reasons` | HTTP `451` response (checked before reachability even when TLS succeeds) | Neutral finding: service, CDN or network operator may return `451` |
+| `IP Blacklist / TCP Drop` | TCP/443 attempts exist, all ended in timeout/reset/unreachable, no TLS/HTTP success | Check routing, firewall and ACLs |
+| `DPI SNI Block` | TCP/443 works, all SNI TLS probes failed, paired no-SNI control succeeded on the **same IP**, no HTTP response | Observation is compatible with multiple causes, not proof of DPI |
+| `OK: Clean` | At least one TLS/SNI probe or HTTP response succeeded without interception markers or `451` | Does not prove all stages passed; cross-domain redirects are noted separately |
+| `Inconclusive` | Insufficient evidence or deadline expired (`timed_out: true`) | Retry later or from another network |
 
-При превышении лимита JSON получает `"timed_out": true`, вердикт — `Inconclusive`, код завершения CLI — `1`. Данные завершённых этапов сохраняются. Неполученные данные остаются пустыми, а не объявляются сетевой блокировкой. Пробы незавершённого этапа могут не попасть в последний снимок. Обычный отчёт содержит `"timed_out": false`. GUI показывает неполный результат, снова разрешает запуск и позволяет экспортировать JSON.
+Cross-domain redirects (for example, `example.com` redirecting to `www.example.com`) are recorded as `http_cross_domain_redirect` and shown in the HTTP stage/summary without raising `HTTP Hijack / Redirect Block`.
 
-Для программного использования применяйте `core.runner.DiagnosticRunner(ProbeOptions(...)).check(domain)`. При запуске из собственного скрипта нужен стандартный guard `if __name__ == "__main__":`, как описано в [документации Python о multiprocessing](https://docs.python.org/3/library/multiprocessing.html#the-spawn-and-forkserver-start-methods). `core.checker.NetworkChecker` — низкоуровневый движок для дочернего процесса; сам по себе общий дедлайн он не обеспечивает.
+TLS certificate inspection runs **once** on the first TCP/443-reachable IP using `ssl.create_default_context()`. It records `verified`, `issuer`, `not_after`, `san` (capped at 16 entries, 128 chars each) and `verify_error`. The separate `CERT_NONE` SNI probes only isolate transport/SNI behavior.
 
-## Матрица вердиктов
+## Exit codes and deadlines
 
-| Вердикт | Наблюдаемое условие | Рекомендация |
-|---|---|---|
-| `OK: Clean` | Есть успешная TLS/SNI-проба или HTTPS-ответ без обнаруженных маркеров страницы-посредника; более специфичных наблюдений нет | Сохранить базовый отчёт; это не подтверждение успешности всех этапов |
-| `DNS Poisoning Detected` | Непересекающиеся ответы DNS, фактические неудачные TLS-пробы для **всех** system IP и успешная TLS-проба по DoH | Исследовать расхождение маршрутов; оно само по себе не доказывает подмену |
-| `IP Blacklist / TCP Drop` | Есть TCP/443-пробы, все завершились timeout/reset/unreachable, нет успешной TLS/SNI-пробы или HTTPS-ответа | Проверить маршрут, firewall и ACL; причина ещё не установлена |
-| `DPI SNI Block` | TCP/443 есть, все TLS с SNI неудачны, хотя бы одна успешная контрольная проба без SNI относится к **тому же IP**; нет успешного HTTPS-ответа | Исключить проблему сервера/TLS; наблюдение не доказывает наличие DPI |
-| `HTTP Hijack / Redirect Block` | Редирект/Server содержит маркеры промежуточной страницы | Проверить заголовки, сертификат и сравнить другую сеть |
-| `Inconclusive` | Недостаточно успешных проб | Повторить позднее или из другой сети |
+- `0`: Reports built for all domains without hitting a deadline.
+- `1`: At least one domain timed out, failed unexpectedly/with invalid hostname, or JSON export failed. Completed reports are still written to `--json`.
+- `2`: Invalid CLI arguments/options, unreadable or non-UTF-8 `--file`, or zero reports produced.
 
-Это эвристики, а не доказательство типа оборудования или действий провайдера. Разные ответы DNS сами по себе не считаются подменой: CDN, GeoDNS, split-horizon DNS, captive portal, IPv6-маршрутизация и политика самого сайта могут создавать похожие признаки. TLS-контроль сознательно отключает проверку сертификата **только** для изоляции эффекта SNI; прикладная HTTPS-проба использует стандартную проверку сертификата.
+Each domain runs inside a disposable `spawn` subprocess. On deadline expiry, the worker is terminated, completed stages are kept, `"timed_out": true` is set and verdict becomes `Inconclusive`. For library use, call `net_diag.core.runner.DiagnosticRunner(ProbeOptions(...)).check(domain)` behind `if __name__ == "__main__":`.
 
-Названия вердиктов сохранены для совместимости с существующим JSON. Слова `Detected`, `Block` и `Clean` в них — исторические метки эвристик, а не доказательство причины или гарантия безопасности. При наличии нескольких наблюдений сначала показывается расхождение DNS/TLS, затем HTTP-маркеры, затем ошибки TCP/SNI. Успешный HTTP-ответ не отменяет отдельное расхождение DNS.
+## Explicit non-goals
 
-## Пример разбора проблемы
+- No circumvention, proxy/VPN modules or automatic DNS modification.
+- No background monitoring, alerts or schedulers.
+- No web UI, WHOIS/GeoIP lookups or HTML body parsing.
 
-Допустим, браузер не открывает домен. `net-diag` показывает разные адреса system DNS и DoH. Это ещё не вывод о подмене: ответы могут различаться из-за CDN. Если TLS работает только по DoH-адресу, изучите, были ли вообще проверены все системные IP: число кандидатов ограничено. Далее сравните маршруты и повторите проверку из другой сети. Передайте администратору наблюдаемые ошибки, адреса и время проверки, сохранив ограничения вывода.
-
-## Тесты и CI
+## Development and tests
 
 ```bash
 python -m pip install -r requirements-cli.txt
 python -m unittest discover -s tests -v
 ```
 
-42 теста проверяют классификацию, неполные пробы, сопоставление IP в SNI-контроле, валидацию доменов и таймаутов, JSON-экспорт, ошибки DoH, буквальный вывод внешнего текста, коды завершения и вывод русской справки в Windows. Тесты дедлайна запускают настоящие дочерние процессы с намеренно зависшими заглушками DNS и других этапов: проверяют сохранение частичного отчёта, остановку процесса и очистку читающего потока. Отдельно проверяются вызов из фонового потока и обработчик загрузки файлов GUI (с заглушками диалогов и виджетов), включая неправильный UTF-8. Внешняя сеть заменена заглушками, окно GUI не запускается. GitHub Actions выполняет проверки на Python 3.10–3.14 в Linux и Python 3.12 в Windows. Это проверка логики и запуска CLI; реальные сетевые условия и графический интерфейс требуют отдельной ручной проверки. В Windows stdout/stderr настраиваются на UTF-8, включая вывод в файл или канал.
+Tests run fully offline with mocked probes and real spawned subprocesses for deadline cleanup. GitHub Actions runs tests plus an installation smoke test (`pip install --no-deps .` and `net-diag --help`) on Python 3.10–3.14 (Ubuntu) and Python 3.12 (Windows).
 
-Коды завершения CLI: `0` — отчёты построены для всех доменов без превышения дедлайна, `1` — дедлайн, частичный сбой или ошибка записи JSON, `2` — ошибка аргументов/ввода либо ни одного отчёта. Сетевой отказ внутри построенного отчёта сам по себе не меняет код завершения. JSON сохраняет и полные, и полученные по дедлайну неполные отчёты. Если ошибка вообще не позволила построить отчёт, она остаётся в консоли.
+## License
 
-## Структура
-
-```text
-net-diag/
-├── core/
-│   ├── models.py       # dataclass-модели и перечисления
-│   ├── checker.py      # DNS / DoH / TCP / TLS / HTTP пробы
-│   ├── runner.py       # отдельный процесс, дедлайн и частичные отчёты
-│   └── analyzer.py     # вердикты и рекомендации
-├── cli/app.py          # argparse + Rich
-├── gui/app.py          # CustomTkinter + рабочий поток
-├── main.py             # выбор GUI/CLI
-├── tests/              # автономные тесты без сети
-├── requirements-cli.txt # зависимости CLI и ядра
-└── requirements.txt    # полный набор с GUI
-```
-
-## Ограничения и эксплуатация
-
-Проверяйте только домены и сети, для диагностики которых у вас есть разрешение. DoH-провайдеры должны быть доступны из вашей сети; их недоступность не считается доказательством фильтрации. HTTP-проба намеренно не следует редиректам, чтобы сохранить первичный `Location` для отчёта. JSON включает этапы, ошибки, тайминги и заголовки ответа — перед передачей третьим лицам проверьте его на чувствительные данные.
-
-Проверка использует системный DNS, публичные DoH-сервисы Cloudflare/Google и соединяется с найденными адресами и целевым HTTPS-сайтом. Внешние сервисы получают соответствующие запросы. Прокси-переменные окружения HTTPX игнорируются (`trust_env=False`).
-
-## Лицензия
-
-[MIT](LICENSE). Описание изменений — в [CHANGELOG.md](CHANGELOG.md).
+[MIT](LICENSE). See [CHANGELOG.md](CHANGELOG.md) for release notes.

@@ -12,9 +12,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from cli.app import build_parser, run_cli
-from core.models import CheckReport, Outcome, ProbeOptions, StageResult, VerdictKind
-from core.runner import DiagnosticRunner, _worker as run_worker
+from net_diag.cli.app import build_parser, run_cli
+from net_diag.core.models import CheckReport, Outcome, ProbeOptions, StageResult, VerdictKind
+from net_diag.core.runner import DiagnosticRunner, _worker as run_worker
 
 
 def dns_worker(connection, domain, options):
@@ -24,7 +24,7 @@ def dns_worker(connection, domain, options):
         connection.send(("snapshot", snapshot))
         time.sleep(60)
         return []
-    with patch("core.checker.socket.getaddrinfo", side_effect=blocked_dns):
+    with patch("net_diag.core.checker.socket.getaddrinfo", side_effect=blocked_dns):
         run_worker(connection, domain, options)
 
 
@@ -36,8 +36,8 @@ def partial_worker(connection, domain, options):
 
 
 def complete_worker(connection, domain, options):
-    with patch("core.checker.NetworkChecker._resolve_system", return_value=[]), \
-         patch("core.checker.NetworkChecker._resolve_doh", return_value=[]):
+    with patch("net_diag.core.checker.NetworkChecker._resolve_system", return_value=[]), \
+         patch("net_diag.core.checker.NetworkChecker._resolve_doh", return_value=[]):
         run_worker(connection, domain, options)
 
 
@@ -59,7 +59,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_blocked_system_dns_is_terminated_and_report_is_serialisable(self):
         started = time.monotonic()
-        with patch("core.runner._worker", dns_worker):
+        with patch("net_diag.core.runner._worker", dns_worker):
             report = DiagnosticRunner(ProbeOptions(deadline_seconds=3)).check("example.com")
         self.assertLess(time.monotonic() - started, 6)
         self.assertTrue(report.timed_out)
@@ -69,7 +69,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_completed_stages_survive_a_later_stall(self):
         seen = []
-        with patch("core.runner._worker", partial_worker):
+        with patch("net_diag.core.runner._worker", partial_worker):
             report = DiagnosticRunner(ProbeOptions(deadline_seconds=3)).check("example.com", seen.append)
         self.assertTrue(report.timed_out)
         self.assertEqual(report.system_ips, ["192.0.2.1"])
@@ -77,7 +77,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_normal_completion_and_streamed_stages(self):
         seen = []
-        with patch("core.runner._worker", complete_worker):
+        with patch("net_diag.core.runner._worker", complete_worker):
             report = DiagnosticRunner(ProbeOptions(deadline_seconds=8)).check("example.com", seen.append)
         self.assertFalse(report.timed_out)
         self.assertEqual(report.verdict.kind, VerdictKind.INCONCLUSIVE)
@@ -86,14 +86,14 @@ class DeadlineTests(unittest.TestCase):
 
     def test_worker_error_and_unexpected_exit_clean_up(self):
         for worker, message in ((error_worker, "fixture error"), (closed_worker, "без итогового")):
-            with self.subTest(worker=worker.__name__), patch("core.runner._worker", worker):
+            with self.subTest(worker=worker.__name__), patch("net_diag.core.runner._worker", worker):
                 with self.assertRaisesRegex(RuntimeError, message):
                     DiagnosticRunner(ProbeOptions(deadline_seconds=8)).check("example.com")
 
     def test_progress_callback_failure_still_stops_worker(self):
         def fail(stage):
             raise RuntimeError("callback failed")
-        with patch("core.runner._worker", partial_worker):
+        with patch("net_diag.core.runner._worker", partial_worker):
             with self.assertRaisesRegex(RuntimeError, "callback failed"):
                 DiagnosticRunner(ProbeOptions(deadline_seconds=8)).check("example.com", fail)
 
@@ -104,7 +104,7 @@ class DeadlineTests(unittest.TestCase):
                 result.put(DiagnosticRunner(ProbeOptions(deadline_seconds=8)).check("example.com"))
             except BaseException as exc:
                 result.put(exc)
-        with patch("core.runner._worker", complete_worker):
+        with patch("net_diag.core.runner._worker", complete_worker):
             thread = threading.Thread(target=invoke)
             thread.start()
             thread.join(10)
@@ -115,13 +115,13 @@ class DeadlineTests(unittest.TestCase):
 
     def test_invalid_deadline_rejected_before_process_start(self):
         for value in (0, -1, float("nan"), float("inf")):
-            with self.subTest(value=value), patch("core.runner.multiprocessing.get_context") as spawn:
+            with self.subTest(value=value), patch("net_diag.core.runner.multiprocessing.get_context") as spawn:
                 with self.assertRaises(ValueError):
                     DiagnosticRunner(ProbeOptions(deadline_seconds=value)).check("example.com")
                 spawn.assert_not_called()
 
     def test_cli_saves_deadline_report_and_exits_one(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("cli.app.NetworkChecker") as factory, \
+        with tempfile.TemporaryDirectory() as tmp, patch("net_diag.cli.app.NetworkChecker") as factory, \
              contextlib.redirect_stdout(io.StringIO()):
             factory.return_value.check.return_value = CheckReport("example.com", timed_out=True)
             filename = Path(tmp) / "report.json"
@@ -132,7 +132,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_cli_rejects_nonfinite_deadline_without_starting_worker(self):
         for value in ("nan", "inf", "0", "-1"):
-            with self.subTest(value=value), patch("cli.app.NetworkChecker") as factory, \
+            with self.subTest(value=value), patch("net_diag.cli.app.NetworkChecker") as factory, \
                  contextlib.redirect_stdout(io.StringIO()):
                 args = build_parser().parse_args(["example.com", "--deadline", value])
                 self.assertEqual(run_cli(args), 2)

@@ -19,4 +19,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r requirements-cli.txt
       - run: python -m unittest discover -s tests -v
+      - run: python -m pip install --no-deps .
+      - run: net-diag --help
+      - run: python -m net_diag --help
       - run: python main.py --help
