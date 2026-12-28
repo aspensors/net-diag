@@ -90,9 +90,13 @@ net-diag --gui
 
 Опции `--doh` и `--no-doh` взаимоисключающие. Пользовательский `--doh` должен использовать схему `https://` без учётных данных, фрагмента (`#...`), `localhost` и приватных/loopback/link-local IP-литералов. Файлы `--file` в кодировке не UTF-8 (например, UTF-16 или cp1251) возвращают понятное сообщение и код `2` без traceback.
 
-## Пример реального вывода CLI
+## Скриншоты реальных запусков
 
-![Вывод net-diag для example.com](cli-example.svg)
+Вывод CLI (Rich) и тёмный GUI (CustomTkinter, Windows) на `example.com`:
+
+![Вывод net-diag CLI для example.com](cli-example.svg)
+
+![net-diag GUI для example.com](gui-example.png)
 
 ## Вердикты
 
