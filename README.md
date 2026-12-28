@@ -107,11 +107,13 @@ Input accepts domain names (including IDN) or URLs (hostname extracted). Malform
 | `--json PATH` | — | Write full (and timed-out partial) reports as JSON |
 | `--gui` | off | Launch the CustomTkinter GUI |
 
-## Real CLI output
+## Screenshots
 
-Captured with Rich from a live `net-diag example.com` run (dark GUI screenshot can be added manually from a desktop session):
+Captured from live `example.com` runs (Rich CLI and dark CustomTkinter GUI on Windows):
 
 ![net-diag CLI output on example.com](docs/cli-example.svg)
+
+![net-diag dark GUI on example.com](docs/gui-example.png)
 
 ## Verdict matrix
 
